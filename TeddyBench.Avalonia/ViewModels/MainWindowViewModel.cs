@@ -75,8 +75,28 @@ public partial class MainWindowViewModel : ViewModelBase
         var savedSortOption = _configService.LoadSortOption();
         CurrentSortOption = SortOptions.FirstOrDefault(s => s.Option == savedSortOption) ?? SortOptions[0];
 
+        // Make sure ffmpeg is reachable (fixes up PATH for Finder-launched apps)
+        _ffmpegAvailable = FfmpegLocator.EnsureAvailable();
+
         // Try to download tonies.json on startup if it doesn't exist
         _ = InitializeMetadataAsync();
+    }
+
+    private readonly bool _ffmpegAvailable;
+
+    /// <summary>
+    /// Returns true if ffmpeg is available; otherwise sets a status message
+    /// explaining how to install it. Encoding/decoding on Linux/macOS requires it.
+    /// </summary>
+    private bool EnsureFfmpegOrWarn()
+    {
+        if (_ffmpegAvailable)
+        {
+            return true;
+        }
+
+        StatusText = "Error: ffmpeg not found. Install it (macOS: 'brew install ffmpeg') and restart TeddyBench.";
+        return false;
     }
 
     private async Task InitializeMetadataAsync()
@@ -353,6 +373,11 @@ public partial class MainWindowViewModel : ViewModelBase
         if (string.IsNullOrEmpty(CurrentDirectory))
         {
             StatusText = "Please open a directory first (must be Toniebox SD card CONTENT folder)";
+            return;
+        }
+
+        if (!EnsureFfmpegOrWarn())
+        {
             return;
         }
 
@@ -2030,6 +2055,11 @@ public partial class MainWindowViewModel : ViewModelBase
 
         if (_isModifyDialogOpen)
             return;
+
+        if (!EnsureFfmpegOrWarn())
+        {
+            return;
+        }
 
         try
         {

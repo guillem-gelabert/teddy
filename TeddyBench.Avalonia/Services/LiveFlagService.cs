@@ -10,6 +10,10 @@ namespace TeddyBench.Avalonia.Services;
 /// </summary>
 public class LiveFlagService
 {
+    // macOS: msdosfs maps the BSD UF_HIDDEN flag (0x8000 in st_flags) to the
+    // FAT hidden attribute, so chflags hidden/nohidden toggles the LIVE flag.
+    private const ulong MacUfHidden = 0x8000;
+
     /// <summary>
     /// Checks if a file has the Hidden attribute (LIVE flag) set.
     /// </summary>
@@ -36,6 +40,29 @@ public class LiveFlagService
                     string output = result.StandardOutput.ReadToEnd();
                     // fatattr output format: "h" for hidden, "-" for not hidden
                     return output.Contains("h");
+                }
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                // On macOS, read st_flags via stat and test UF_HIDDEN
+                var result = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "/usr/bin/stat",
+                    Arguments = $"-f %f \"{filePath}\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+
+                if (result != null)
+                {
+                    result.WaitForExit();
+                    string output = result.StandardOutput.ReadToEnd().Trim();
+                    if (ulong.TryParse(output, out ulong flags))
+                    {
+                        return (flags & MacUfHidden) != 0;
+                    }
                 }
             }
             else
@@ -82,6 +109,33 @@ public class LiveFlagService
 
                 // fatattr output format: "h" for hidden, "-" for not hidden
                 return output.Contains("h");
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                // On macOS, read st_flags via stat and test UF_HIDDEN
+                var process = new System.Diagnostics.Process
+                {
+                    StartInfo = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "/usr/bin/stat",
+                        Arguments = $"-f %f \"{filePath}\"",
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    }
+                };
+
+                process.Start();
+                string output = await process.StandardOutput.ReadToEndAsync();
+                await process.WaitForExitAsync();
+
+                if (ulong.TryParse(output.Trim(), out ulong flags))
+                {
+                    return (flags & MacUfHidden) != 0;
+                }
+
+                return false;
             }
             else
             {
@@ -130,6 +184,26 @@ public class LiveFlagService
                     return result.ExitCode == 0;
                 }
             }
+            else if (OperatingSystem.IsMacOS())
+            {
+                // On macOS, toggle UF_HIDDEN via chflags; msdosfs maps it to the
+                // FAT hidden attribute on the Toniebox SD card
+                var result = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "/usr/bin/chflags",
+                    Arguments = $"{(hidden ? "hidden" : "nohidden")} \"{filePath}\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+
+                if (result != null)
+                {
+                    result.WaitForExit();
+                    return result.ExitCode == 0 && GetHiddenAttribute(filePath) == hidden;
+                }
+            }
             else
             {
                 // On Windows, use FileInfo.Attributes
@@ -150,7 +224,10 @@ public class LiveFlagService
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"Error: {ex.Message}. Make sure 'fatattr' is installed (sudo apt install fatattr)", ex);
+            string hint = OperatingSystem.IsLinux()
+                ? " Make sure 'fatattr' is installed (sudo apt install fatattr)"
+                : string.Empty;
+            throw new InvalidOperationException($"Error: {ex.Message}.{hint}", ex);
         }
 
         return false;
