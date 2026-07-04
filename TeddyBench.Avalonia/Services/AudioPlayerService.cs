@@ -78,10 +78,56 @@ public class AudioPlayerService : IDisposable
         }
     }
 
+    private static bool _macDllResolverInstalled;
+
     public AudioPlayerService()
     {
+        try
+        {
+            InitializeLibVlcCore();
+            _libVLC = new LibVLC();
+        }
+        catch (Exception ex) when (ex is VLCException or DllNotFoundException)
+        {
+            // No usable libvlc on this system (e.g. macOS arm64 without VLC.app
+            // installed). Leave _libVLC null; Play() reports a playback error
+            // instead of crashing the dialog.
+            _libVLC = null;
+        }
+    }
+
+    private static void InitializeLibVlcCore()
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            // The VideoLAN.LibVLC.Mac NuGet package only ships x64 dylibs and is
+            // only referenced when publishing with an osx RuntimeIdentifier.
+            // Fall back to the libvlc from an installed VLC.app, which is a
+            // universal binary and works on Apple Silicon. Core.Initialize(path)
+            // does not preload libraries on macOS, so hook DllImport resolution.
+            const string vlcLib = "/Applications/VLC.app/Contents/MacOS/lib";
+            const string vlcPlugins = "/Applications/VLC.app/Contents/MacOS/plugins";
+            if (!_macDllResolverInstalled && Directory.Exists(vlcLib))
+            {
+                Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH", vlcPlugins);
+                System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(
+                    typeof(LibVLC).Assembly,
+                    (name, _, _) =>
+                    {
+                        string candidate = Path.Combine(vlcLib, $"{name}.dylib");
+                        if (File.Exists(candidate) &&
+                            System.Runtime.InteropServices.NativeLibrary.TryLoad(candidate, out var handle))
+                        {
+                            return handle;
+                        }
+                        return IntPtr.Zero;
+                    });
+                _macDllResolverInstalled = true;
+            }
+            return;
+        }
+
         Core.Initialize();
-        _libVLC = new LibVLC();
     }
 
     /// <summary>
